@@ -1,0 +1,62 @@
+name: Build and Deploy Tor Gecko Privacy Explorer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout script repository
+        uses: actions/checkout@v4
+
+      - name: Sparse-checkout Tor Browser Gecko Privacy Milestones (ESR60 -> ESR102 -> Latest)
+        run: |
+          mkdir -p /tmp/repos
+          B60=$(git ls-remote --heads https://gitlab.torproject.org/tpo/applications/tor-browser.git 'refs/heads/tor-browser-60.*' | awk -F/ '{print $3}' | sort -V | tail -n 1)
+          B102=$(git ls-remote --heads https://gitlab.torproject.org/tpo/applications/tor-browser.git 'refs/heads/tor-browser-102.*' | awk -F/ '{print $3}' | sort -V | tail -n 1)
+          BLATEST=$(git ls-remote --heads https://gitlab.torproject.org/tpo/applications/tor-browser.git 'refs/heads/tor-browser-1[1-5][0-9].*' | awk -F/ '{print $3}' | sort -V | tail -n 1)
+
+          for PAIR in "$B60:tb-esr60" "$B102:tb-esr102" "$BLATEST:tb-latest"; do
+            BR="${PAIR%%:*}"
+            DST="${PAIR##*:}"
+            if [ -n "$BR" ]; then
+              git clone --depth 1 --filter=blob:none --sparse --branch "$BR" \
+                https://gitlab.torproject.org/tpo/applications/tor-browser.git "/tmp/repos/$DST"
+              git -C "/tmp/repos/$DST" sparse-checkout set \
+                mfbt \
+                caps \
+                netwerk/base \
+                netwerk/dns \
+                netwerk/socket \
+                netwerk/protocol/http \
+                netwerk/cache2 \
+                security/manager/ssl \
+                security/sandbox/linux \
+                dom/security \
+                dom/canvas \
+                dom/performance \
+                toolkit/components/resistfingerprinting \
+                js/src/jit \
+                js/src/wasm
+            fi
+          done
+
+      - name: Generate Multi-Version Clickable HTML
+        run: |
+          python3 build_html.py /tmp/repos /tmp/site
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/site
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
